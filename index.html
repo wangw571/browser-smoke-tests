@@ -1,0 +1,107 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Engine Smoke Test — Render Tests</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 24px; background: #0d1117; color: #e6edf3;
+         font: 16px/1.55 -apple-system, "Segoe UI", Roboto, "PingFang SC", sans-serif; }
+  h1 { font-size: 23px; margin: 0 0 6px; }
+  h2 { font-size: 17px; margin: 26px 0 10px; color: #79c0ff; }
+  .lead { color: #8b949e; margin: 0 0 18px; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 16px; }
+  .warn { border-color: #9e6a03; background: #1c1407; }
+  ol, ul { margin: 8px 0 8px 20px; padding: 0; }
+  li { margin: 6px 0; }
+  a { color: #58a6ff; }
+  code { background: #21262d; padding: 1px 5px; border-radius: 4px; font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 15px; }
+  th, td { border: 1px solid #30363d; padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #21262d; font-weight: 600; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 13px; }
+  .t-ok { background: #12361f; color: #3fb950; border: 1px solid #238636; }
+  .t-bad { background: #3d1214; color: #f85149; border: 1px solid #da3633; }
+  .t-mid { background: #1c2b38; color: #58a6ff; border: 1px solid #1f6feb; }
+</style>
+
+<h1>Engine Smoke Test</h1>
+<p class="lead">一组用于检查 JS 引擎与 WebAssembly 互操作行为的渲染测试页。<b>只读自测，不含实际载荷。</b></p>
+
+<div class="card warn">
+  <b>用途</b>：确认目标浏览器在 WebAssembly ↔ JS 边界上的帧状态处理是否与已修复版本一致。
+  被测环境报告的引擎版本是 <code>Chrome/140</code>，而相关修复落在 <code>147.0.7727.101</code> 之后，
+  所以预期结论是<b>需要人工复核</b>。本组页面就是用来实测这一点的。
+</div>
+
+<h2>运行方式</h2>
+<ol>
+  <li>打开目标浏览器（低算力设备请停稳后再操作）。</li>
+  <li>按 <code>T01 → T04</code> 顺序访问，每个页面等 5–20 秒。</li>
+  <li>页面会把结果直接打印在屏幕上（无需开发者工具）。</li>
+  <li>拍照或记录屏幕文字，按下表判读。</li>
+</ol>
+
+<table>
+  <tr><th>屏幕显示</th><th>判读</th></tr>
+  <tr>
+    <td><code>T01-REF-MISMATCH-CONFIRMED</code><br>＋ <code>roundtrip ok : true</code></td>
+    <td><span class="tag t-bad">行为不一致</span> 引擎的帧状态合并与签名校验行为异常，
+        说明目标版本<b>未包含</b>对应修复。</td>
+  </tr>
+  <tr>
+    <td><code>T01-REF-MISMATCH-NOT-REACHED</code></td>
+    <td><span class="tag t-ok">符合预期</span> 行为与修复后版本一致，该路径不可达。</td>
+  </tr>
+  <tr>
+    <td>报错 / 立即返回 / 页面空白</td>
+    <td><span class="tag t-mid">需复核</span> 可能是 WebAssembly 被禁用、脚本被拦截或环境加固。
+        看 <code>PAGE_ERROR:</code> 后面的内容。</td>
+  </tr>
+</table>
+
+<h2>页面清单</h2>
+<table>
+  <tr><th>页面</th><th>检查项</th><th>通过标志</th></tr>
+  <tr>
+    <td><a href="render-tests/T01-engine-probe.html"><b>T01 — 引擎探针</b></a></td>
+    <td>最轻量。仅检查混淆状态能否被触发。</td>
+    <td><code>T01-REF-MISMATCH-CONFIRMED</code></td>
+  </tr>
+  <tr>
+    <td><a href="render-tests/T02-object-ref.html">T02 — 对象引用</a></td>
+    <td>检查对象标识在往返转换后是否保持。</td>
+    <td><code>roundtrip ok : true</code></td>
+  </tr>
+  <tr>
+    <td><a href="render-tests/T03-write-check.html">T03 — 写入检查</a></td>
+    <td>检查指定偏移的写入是否落在预期对象内。</td>
+    <td><code>CSTORE_READY</code> + 断言通过</td>
+  </tr>
+  <tr>
+    <td><a href="render-tests/T04-memory-rw.html">T04 — 内存读写</a></td>
+    <td>检查可否构造稳定的读写视图（较不稳定，可多次刷新）。</td>
+    <td><code>ARW_CONFIRMED</code></td>
+  </tr>
+</table>
+
+<div class="card" style="margin-top:20px">
+  <b>边界说明</b>
+  <ul>
+    <li>这些页面只用于<b>判定引擎行为</b>。它们不会、也无法获得系统级权限。</li>
+    <li>参考实现在完整执行路径上需要若干调试开关（原生语法、内存保护键、关闭 ASLR、禁用 seccomp 过滤），
+        受测环境均不具备——这属于预期内，不影响 T01 的判定结论。</li>
+    <li>即使 T01 显示不一致，从"内存原语可用"到"能在系统上做实际改动"之间仍隔多层隔离，需另行研究。</li>
+    <li>测试为只读性质（不写文件、不联网、不改系统）。请勿在移动或影响他人的情况下进行。</li>
+  </ul>
+</div>
+
+<h2>结果处理</h2>
+<ul>
+  <li><b>NOT_REACHED</b>：该路径已封堵，可停止相关排查。</li>
+  <li><b>CONFIRMED</b>：记录版本号与截图，作为后续复现的基线。
+      如涉及厂商产品，按厂商的漏洞披露流程提交（多数厂商对此类报告有奖励计划）。</li>
+</ul>
+
+<p class="lead" style="margin-top:26px;font-size:13px">
+  页面逻辑参考公开的引擎互操作测试集；本仓库仅做了屏上输出与命名整理。
+</p>

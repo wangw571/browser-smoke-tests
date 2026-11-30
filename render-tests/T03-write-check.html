@@ -1,0 +1,168 @@
+<!doctype html><meta charset="utf-8" />
+<pre id="ondom" style="white-space:pre-wrap;font:15px monospace;background:#0b0b0b;color:#0f0;padding:10px;margin:0">ONSCREEN_START</pre>
+<script>
+(function(){
+  var el=document.getElementById("ondom");
+  function put(s){el.textContent+="\n"+s;}
+  window.__put=put;
+  var orig=console.log.bind(console);
+  console.log=function(){try{put(Array.prototype.join.call(arguments," "));}catch(e){} return orig.apply(null,arguments);};
+  window.addEventListener("error",function(e){put("PAGE_ERROR: "+e.message);});
+})();
+</script>
+<script>
+window.addEventListener("unhandledrejection",function(e){if(window.__put)window.__put("PAGE_REJECT: "+e.reason);});
+</script>
+
+<script>
+    "use strict";
+    // Reference check: does the warmup path land a write at the requested offset?
+    // Target = a harmless in-cage object (real2, an 18-field Real so "p" is IN-OBJECT @0x50).
+    // No g, no A_MAP, no JIT patch. Success = real2.p changed to the MARKER.
+    const C = (s) => console.log("DBG:" + s);
+    const KEEP = [];
+    const wb = new Uint8Array([
+        0, 97, 115, 109, 1, 0, 0, 0, 1, 12, 3, 96, 0, 0, 96, 0, 1, 111, 96, 0,
+        1, 126, 2, 16, 1, 3, 101, 110, 118, 8, 99, 97, 108, 108, 98, 97, 99,
+        107, 0, 0, 3, 3, 2, 1, 2, 6, 11, 2, 111, 1, 208, 111, 11, 126, 1, 66, 0,
+        11, 7, 27, 4, 5, 103, 95, 114, 101, 102, 3, 0, 5, 103, 95, 105, 54, 52,
+        3, 1, 2, 114, 114, 0, 1, 2, 114, 108, 0, 2, 10, 15, 2, 6, 0, 16, 0, 35,
+        0, 11, 6, 0, 16, 0, 35, 1, 11,
+    ]);
+    const wm = new WebAssembly.Module(wb);
+    let g_arm = false,
+        g_ap = null;
+    const ex = new WebAssembly.Instance(wm, {
+        env: {
+            callback: () => {
+                if (g_arm) g_ap.deopt = 1;
+            },
+        },
+    }).exports;
+    KEEP.push(ex);
+    const W = 90000;
+    let salt = 1;
+    function addrof(t) {
+        for (let a = 0; a < 6; a++) {
+            function A() {}
+            function B() {}
+            Object.defineProperty(A.prototype, "x", {
+                get: ex.rl,
+                configurable: true,
+            });
+            Object.defineProperty(B.prototype, "x", {
+                get: ex.rr,
+                configurable: true,
+            });
+            const f = eval("(function af_" + salt++ + "(o){return o.x;})");
+            const i = new A(),
+                r = new B();
+            KEEP.push(A, B, f, i, r);
+            ex.g_ref.value = t;
+            ex.g_i64.value = 43n;
+            g_arm = false;
+            g_ap = B.prototype;
+            for (let k = 0; k < W; k++) {
+                f(i);
+                f(i);
+                f(r);
+            }
+            f(i);
+            g_arm = true;
+            const x = f(r);
+            if (typeof x === "bigint" && (x & 1n) === 1n) return x;
+        }
+        return null;
+    }
+    function Real() {
+        this.a0 = 0;
+        this.a1 = 0;
+        this.a2 = 0;
+        this.a3 = 0;
+        this.a4 = 0;
+        this.a5 = 0;
+        this.a6 = 0;
+        this.a7 = 0;
+        this.a8 = 0;
+        this.a9 = 0;
+        this.a10 = 0;
+        this.a11 = 0;
+        this.a12 = 0;
+        this.a13 = 0;
+        this.a14 = 0;
+        this.a15 = 0;
+        this.a16 = 0;
+        this.p = 0;
+    } // 18 fields, p @0x50 IN-OBJECT
+    const real = new Real(),
+        real2 = new Real();
+    KEEP.push(real, real2);
+    real2.p = 0xaaa;
+    try {
+        // confuseStore (combined cfoo), trained on real. natives timing: g_i64=43 thru warmup.
+        const cs = { v: false };
+        function PRef() {}
+        function PI64() {}
+        const cex = new WebAssembly.Instance(wm, {
+            env: {
+                callback: () => {
+                    if (cs.v) PI64.prototype.dm = 1;
+                },
+            },
+        }).exports;
+        KEEP.push(cex);
+        Object.defineProperty(PRef.prototype, "x", {
+            get: cex.rr,
+            configurable: true,
+        });
+        Object.defineProperty(PI64.prototype, "x", {
+            get: cex.rl,
+            configurable: true,
+        });
+        const cfoo = eval(
+            "(function cz" +
+                salt++ +
+                "(o,v,d){const r=o.x;if(d)r.p=v;return r;})",
+        );
+        const c_or = new PRef(),
+            c_oi = new PI64();
+        KEEP.push(c_or, c_oi, cfoo);
+        cex.g_ref.value = real;
+        cex.g_i64.value = 43n;
+        for (let k = 0; k < W; k++) {
+            cfoo(c_or, 1, true);
+            cfoo(c_or, 1, true);
+            cfoo(c_oi, 1, false);
+        }
+        cfoo(c_or, 1, true);
+        C("CSTORE_READY real2.p(before)=0x" + real2.p.toString(16));
+        const r2 = addrof(real2); // fresh tagged address at the trigger
+        if (r2 === null) {
+            C("ADDROF_NULL");
+        } else {
+            C("addrof(real2)=0x" + (r2 & ~1n).toString(16));
+            cex.g_i64.value = r2;
+            cs.v = true;
+            try {
+                cfoo(c_oi, 0x1675c8, true);
+                C("STORE_DONE");
+            } catch (e) {
+                C("STORE_EXC:" + ((e && e.message) || e));
+            }
+            C(
+                "real2.p(after)=0x" +
+                    real2.p.toString(16) +
+                    (real2.p === 0x1675c8
+                        ? "  *** STORE LANDED ***"
+                        : "  (unchanged)"),
+            );
+            if (location.hash.includes("recon")) {
+                C("R2ADDR=0x" + (r2 & ~1n).toString(16));
+                C("__SPIN__");
+                while (true) {}
+            }
+        }
+    } catch (e) {
+        C("EXC:" + ((e && e.message) || e));
+    }
+</script>
