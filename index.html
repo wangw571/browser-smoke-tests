@@ -82,6 +82,12 @@
     <td>检查可否构造稳定的读写视图（较不稳定，可多次刷新）。</td>
     <td><code>ARW_CONFIRMED</code></td>
   </tr>
+  <tr>
+    <td><a href="render-tests/T05-layout-probe.html">T05 — 布局测绘</a></td>
+    <td><b>只读</b>，不写内存。打印对象地址、tag 位、高位与间距，用于判断地址空间是否随机。
+        刷新 3–5 次对比「high 32 bits」一行。</td>
+    <td>输出 5 行 <code>obj[i]</code> 地址</td>
+  </tr>
 </table>
 
 <div class="card" style="margin-top:20px">

@@ -1,0 +1,135 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>T05 — Layout Probe</title>
+<style>body{margin:0;background:#0b0b0b;color:#0f0;font:15px monospace;padding:10px;white-space:pre-wrap}</style>
+<pre id="out">RUNNING</pre>
+<script>
+    "use strict";
+    // READ-ONLY layout measurement.
+    // Leaks object addresses only. Performs NO memory writes and NO corruption,
+    // so it cannot destabilise the host beyond a possible renderer restart.
+    //
+    // How to read the output:
+    //   * reload this page 3-5 times and compare the address magnitudes
+    //   * if the high bits change every reload -> ASLR is active per load
+    //   * if the high bits stay identical          -> cage base is stable
+    const out = document.getElementById("out");
+    const log = (s) => { out.textContent += "\n" + s; };
+    const KEEP = [];
+
+    const wasmBytes = new Uint8Array([
+        0, 97, 115, 109, 1, 0, 0, 0, 1, 12, 3, 96, 0, 0, 96, 0, 1, 111, 96, 0,
+        1, 126, 2, 16, 1, 3, 101, 110, 118, 8, 99, 97, 108, 108, 98, 97, 99,
+        107, 0, 0, 3, 3, 2, 1, 2, 6, 11, 2, 111, 1, 208, 111, 11, 126, 1, 66, 0,
+        11, 7, 27, 4, 5, 103, 95, 114, 101, 102, 3, 0, 5, 103, 95, 105, 54, 52,
+        3, 1, 2, 114, 114, 0, 1, 2, 114, 108, 0, 2, 10, 15, 2, 6, 0, 16, 0, 35,
+        0, 11, 6, 0, 16, 0, 35, 1, 11,
+    ]);
+    const wasmModule = new WebAssembly.Module(wasmBytes);
+
+    const W = 90000;
+    let salt = 1;
+
+    let g_arm = false,
+        g_armProto = null;
+    const ex = new WebAssembly.Instance(wasmModule, {
+        env: { callback: () => { if (g_arm) g_armProto.deopt = 1; } },
+    }).exports;
+    KEEP.push(ex, wasmModule);
+
+    function addrof(target) {
+        for (let att = 0; att < 6; att++) {
+            function LeakI64() {}
+            function LeakRef() {}
+            Object.defineProperty(LeakI64.prototype, "x", { get: ex.rl, configurable: true });
+            Object.defineProperty(LeakRef.prototype, "x", { get: ex.rr, configurable: true });
+            const foo = eval("(function leak_" + salt++ + "(o){return o.x;})");
+            const i = new LeakI64(), r = new LeakRef();
+            KEEP.push(LeakI64, LeakRef, foo, i, r);
+            ex.g_ref.value = target;
+            ex.g_i64.value = 43n;
+            g_arm = false;
+            g_armProto = LeakRef.prototype;
+            for (let k = 0; k < W; k++) { foo(i); foo(i); foo(r); }
+            foo(i);
+            g_arm = true;
+            const res = foo(r);
+            if (typeof res === "bigint" && (res & 1n) === 1n) return res;
+        }
+        return null;
+    }
+
+    function fakeobj(taggedAddr) {
+        for (let att = 0; att < 6; att++) {
+            function MRef() {}
+            function MI64() {}
+            Object.defineProperty(MRef.prototype, "x", { get: ex.rr, configurable: true });
+            Object.defineProperty(MI64.prototype, "x", { get: ex.rl, configurable: true });
+            const foo = eval("(function fake_" + salt++ + "(o){return o.x;})");
+            const r = new MRef(), i = new MI64();
+            KEEP.push(MRef, MI64, foo, i, r);
+            ex.g_ref.value = { placeholder: 1 };
+            ex.g_i64.value = taggedAddr;
+            g_arm = false;
+            g_armProto = MI64.prototype;
+            for (let k = 0; k < W; k++) { foo(r); foo(r); foo(i); }
+            foo(r);
+            g_arm = true;
+            const res = foo(i);
+            if (typeof res === "object" && res !== null) return res;
+        }
+        return null;
+    }
+
+    const hx = (v) => "0x" + v.toString(16).padStart(12, "0");
+
+    try {
+        // sanity: the reference handling itself must work before addresses mean anything
+        const probe = { magic: 0x1337 };
+        KEEP.push(probe);
+        const pa = addrof(probe);
+        if (pa === null) { log("NOT_REACHED: reference handling unavailable on this build."); }
+        else if (fakeobj(pa) !== probe) { log("NOT_REACHED: roundtrip unstable, addresses not trustworthy."); }
+        else {
+            log("reference handling: ok");
+            log("");
+
+            const objs = [];
+            for (let i = 0; i < 5; i++) { const o = { i }; KEEP.push(o); objs.push(o); }
+
+            const addrs = [];
+            for (let i = 0; i < objs.length; i++) {
+                const a = addrof(objs[i]);
+                addrs.push(a);
+                log("obj[" + i + "]   = " + (a === null ? "<leak failed>" : hx(a)));
+            }
+
+            const good = addrs.filter((a) => a !== null);
+            if (good.length >= 2) {
+                log("");
+                const hi = (v) => v & ~0xffffffffn;
+                const lo = (v) => v & 0xffffffffn;
+
+                log("tag bit        = " + (good[0] & 1n ? "1 (odd, tagged)" : "0 (even)"));
+                log("high 32 bits   = " + "0x" + hi(good[0]).toString(16));
+                log("low  32 bits   = 0x" + lo(good[0]).toString(16).padStart(8, "0"));
+                log("");
+                log("high bits consistent across objects = " +
+                    (good.every((a) => hi(a) === hi(good[0])) ? "yes" : "no"));
+                log("");
+                log("pairwise deltas:");
+                for (let i = 1; i < good.length; i++) {
+                    const d = good[i] - good[i - 1];
+                    log("  obj[" + i + "] - obj[" + (i - 1) + "] = 0x" + d.toString(16));
+                }
+            }
+
+            log("");
+            log("Next: reload this page 3-5 times and compare the 'high 32 bits' line.");
+            log("  unchanged across reloads -> stable cage base (deterministic addressing)");
+            log("  changes across reloads   -> per-load randomisation (needs a fresh leak each run)");
+        }
+    } catch (e) {
+        log("PAGE_ERROR: " + e.message);
+    }
+</script>
