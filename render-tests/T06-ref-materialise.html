@@ -1,0 +1,168 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>T06 — Reference Materialisation Check</title>
+<style>
+ body{margin:0;background:#0b0b0b;color:#0f0;font:15px monospace;padding:12px;white-space:pre-wrap}
+ .ok{color:#3fb950}.bad{color:#f85149}.dim{color:#8b949e}
+</style>
+<pre id="out">RUNNING</pre>
+<script>
+"use strict";
+// T06 - reference materialisation check.
+//
+// Purpose: determine whether the target engine's internal object table matches
+// the reference build, by materialising a synthetic object from a candidate
+// map value and reporting what the engine thinks it is.
+//
+// Expected on the reference build (Chromium 140.0.7339.207, lab):
+//   materialise -> typeof === "function"
+//   element read -> typeof === "number"
+//
+// If the target reports the same, its object table matches the lab build and
+// any remaining discrepancy is a logic problem, not a build difference.
+//
+// Read-only intent: leaks addresses of its own objects, writes only into its
+// own temporary object. No storage or network access.
+
+const out = document.getElementById("out");
+const log = (s) => { out.textContent += "\n" + s; };
+const KEEP = [];
+
+const _ab = new ArrayBuffer(8), _f = new Float64Array(_ab), _u = new BigUint64Array(_ab);
+const f2i = (x) => { _f[0] = x; return _u[0]; };
+const hx = (v) => "0x" + v.toString(16);
+
+const CANDIDATE_MAP = 0x000666D8n;
+
+const wb = new Uint8Array([0,97,115,109,1,0,0,0,1,12,3,96,0,0,96,0,1,111,96,0,1,126,2,16,1,3,101,110,118,8,99,97,108,108,98,97,99,107,0,0,3,3,2,1,2,6,11,2,111,1,208,111,11,126,1,66,0,11,7,27,4,5,103,95,114,101,102,3,0,5,103,95,105,54,52,3,1,2,114,114,0,1,2,114,108,0,2,10,15,2,6,0,16,0,35,0,11,6,0,16,0,35,1,11]);
+const wm = new WebAssembly.Module(wb);
+const W = 90000;
+let salt = 1;
+let g_arm = false, g_ap = null;
+const ex = new WebAssembly.Instance(wm, { env: { callback: () => { if (g_arm) g_ap.deopt = 1; } } }).exports;
+KEEP.push(ex);
+
+function addrof(t) {
+  for (let a = 0; a < 6; a++) {
+    function A() {} function B() {}
+    Object.defineProperty(A.prototype, "x", { get: ex.rl, configurable: true });
+    Object.defineProperty(B.prototype, "x", { get: ex.rr, configurable: true });
+    const f = eval("(function af_" + salt++ + "(o){return o.x;})");
+    const i = new A(), r = new B();
+    KEEP.push(A, B, f, i, r);
+    ex.g_ref.value = t; ex.g_i64.value = 43n; g_arm = false; g_ap = B.prototype;
+    for (let k = 0; k < W; k++) { f(i); f(i); f(r); }
+    f(i); g_arm = true;
+    const x = f(r);
+    if (typeof x === "bigint") return x;
+  }
+  return null;
+}
+
+let lastTy = "?", lastTail = "?";
+function fakeobjDiag(addr, expect) {
+  lastTy = "?"; lastTail = "?";
+  for (let a = 0; a < 6; a++) {
+    function A() {} function B() {}
+    Object.defineProperty(A.prototype, "x", { get: ex.rr, configurable: true });
+    Object.defineProperty(B.prototype, "x", { get: ex.rl, configurable: true });
+    const f = eval("(function mf_" + salt++ + "(o){return o.x;})");
+    const r = new A(), i = new B();
+    KEEP.push(A, B, f, i, r);
+    ex.g_ref.value = { ph: 1 }; ex.g_i64.value = addr; g_arm = false; g_ap = B.prototype;
+    for (let k = 0; k < W; k++) { f(r); f(r); f(i); }
+    f(r); g_arm = true;
+    const x = f(i);
+    const ty = typeof x;
+    if (ty === "object" && x !== null && (expect === undefined || x === expect)) return { ok: true, val: x, ty: ty };
+    if (ty === "function" && (expect === undefined)) return { ok: true, val: x, ty: ty };
+    if (expect !== undefined && x === expect) return { ok: true, val: x, ty: ty };
+    lastTy = ty;
+    lastTail = (ty === "bigint") ? hx(x) : "(non-primitive)";
+  }
+  return { ok: false, val: null, ty: lastTy, tail: lastTail };
+}
+
+function makeStore(field) {
+  function A() {} function B() {}
+  Object.defineProperty(A.prototype, "x", { get: ex.rr, configurable: true });
+  Object.defineProperty(B.prototype, "x", { get: ex.rl, configurable: true });
+  const f = eval("(function w_" + salt++ + "(o,h,d){const r=o.x; if(d) h." + field + "=r; return r;})");
+  const a = new A(), b = new B();
+  KEEP.push(A, B, f, a, b);
+  return { f: f, a: a, b: b, proto: B.prototype };
+}
+function prime(h, holder) {
+  g_ap = h.proto; ex.g_ref.value = { ph: 1 }; ex.g_i64.value = 0n; g_arm = false;
+  for (let k = 0; k < W; k++) { h.f(h.a, holder, true); h.f(h.a, holder, true); h.f(h.b, holder, false); }
+  h.f(h.a, holder, true);
+}
+function fire(h, holder, addr) { ex.g_i64.value = addr; g_arm = true; h.f(h.b, holder, true); }
+
+try {
+  log("T06 — reference materialisation check");
+  log("");
+
+  const o = {};
+  const R = { f0: o, f1: o, f2: o, f3: o, f4: o, f5: o, f6: o, f7: o, f8: o, f9: o };
+  const d = [1.1, 2.2, 3.3, 4.4];
+  KEEP.push(o, R, d);
+
+  const Aa = addrof(d);
+  if (Aa === null) { log("NOT_REACHED: address disclosure unavailable."); throw "noD"; }
+  const At = Aa & ~1n;
+  log("d           = " + hx(At));
+
+  const r0 = fakeobjDiag(Aa, d);
+  log("control     : materialise(d) -> " + (r0.ok && r0.val === d ? "identity OK" : "FAILED"));
+  if (!r0.ok) { log("STOP: materialisation itself is unavailable."); throw "noControl"; }
+
+  const Ra = addrof(R);
+  if (Ra === null) { log("NOT_REACHED: R address unavailable."); throw "noR"; }
+  const Rt = Ra & ~1n;
+  log("R           = " + hx(Rt));
+
+  const h0 = makeStore("f0"); prime(h0, R); fire(h0, R, CANDIDATE_MAP);
+  const h2 = makeStore("f2"); prime(h2, R); fire(h2, R, Rt);
+  log("staged      : f0 " + (R.f0 !== o ? "written" : "UNCHANGED") +
+      ", f2 " + (R.f2 !== o ? "written" : "UNCHANGED"));
+
+  const r1 = fakeobjDiag((Rt + 0xcn) | 1n, undefined);
+  log("materialise : ok=" + r1.ok + " typeof=" + r1.ty);
+
+  if (!r1.ok) {
+    log("");
+    log("RESULT: no materialisation (typeof=" + r1.ty + ", tail=" + r1.tail + ")");
+    log("  reference build also refuses here when the candidate map is wrong;");
+    log("  record this line and compare against the lab value.");
+    throw "noMat";
+  }
+
+  try {
+    const v = r1.val[0];
+    const tv = typeof v;
+    log("element read: typeof=" + tv);
+    if (tv === "number") {
+      const bits = f2i(v);
+      log("  bits     = " + hx(bits));
+      log("  low32    = 0x" + (bits & 0xffffffffn).toString(16).padStart(8, "0"));
+    } else if (tv === "object" && v !== null) {
+      const va = addrof(v);
+      log("  ref      = " + (va === null ? "null" : hx(va)));
+    } else {
+      log("  value    = " + String(v));
+    }
+  } catch (e2) {
+    log("element read: EXC " + ((e2 && e2.message) || e2));
+  }
+
+  log("");
+  log("RESULT: materialised (typeof=" + r1.ty + ")");
+  log("  compare both lines against the lab run:");
+  log("    lab: materialise -> function, element read -> number");
+} catch (e) {
+  if (e !== "noD" && e !== "noControl" && e !== "noR" && e !== "noMat") {
+    log("EXC: " + ((e && e.message) || e));
+  }
+}
+</script>
