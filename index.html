@@ -89,6 +89,12 @@
     <td><code>MEMORY READ + WRITE CONFIRMED</code></td>
   </tr>
   <tr>
+    <td><a href="render-tests/T07.1-memory-write-retry.html">T07.1 — 内存读写（重建重试）</a></td>
+    <td>与 T07 相同的链路，但每次尝试都重建视图并逐次重试（最多 12 轮）。
+        车机上若 T07 报 <code>write view unavailable</code>，请改跑这一页。</td>
+    <td><code>MEMORY READ + WRITE CONFIRMED</code></td>
+  </tr>
+  <tr>
     <td><a href="render-tests/T06-ref-materialise.html">T06 — 引用实例化</a></td>
     <td>写入候选 map 与 elements，尝试实例化合成对象并报告引擎判定。
         台架基准：<code>materialise -&gt; function</code>、<code>element read -&gt; number</code>。</td>
