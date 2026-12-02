@@ -27,6 +27,11 @@ const wm = new WebAssembly.Module(wb);
 let salt = 1, g_arm = false, g_ap = null;
 const ex = new WebAssembly.Instance(wm, { env: { callback: () => { if (g_arm) g_ap.deopt = 1; } } }).exports;
 KEEP.push(ex);
+// A second instance for the write path: sharing one instance between addrof,
+// the read probe and the write view breaks the deopt arming on some machines.
+let w_arm = false, w_ap = null;
+const ex2 = new WebAssembly.Instance(wm, { env: { callback: () => { if (w_arm) w_ap.deopt = 1; } } }).exports;
+KEEP.push(ex2);
 
 function addrof(t) {
   for (let a = 0; a < 5; a++) {
@@ -45,17 +50,20 @@ function addrof(t) {
   return null;
 }
 
-function fakeobj(addr) {
-  for (let a = 0; a < 5; a++) {
+function fakeobj(addr, useSecond) {
+  const eng = useSecond ? ex2 : ex;
+  for (let a = 0; a < 10; a++) {
     function A() {} function B() {}
-    Object.defineProperty(A.prototype, "x", { get: ex.rr, configurable: true });
-    Object.defineProperty(B.prototype, "x", { get: ex.rl, configurable: true });
+    Object.defineProperty(A.prototype, "x", { get: eng.rr, configurable: true });
+    Object.defineProperty(B.prototype, "x", { get: eng.rl, configurable: true });
     const f = eval("(function mf_" + salt++ + "(o){return o.x;})");
     const r = new A(), i = new B();
     KEEP.push(A, B, f, i, r);
-    ex.g_ref.value = { ph: 1 }; ex.g_i64.value = addr; g_arm = false; g_ap = B.prototype;
+    eng.g_ref.value = { ph: 1 }; eng.g_i64.value = addr;
+    if (useSecond) { w_arm = false; w_ap = B.prototype; } else { g_arm = false; g_ap = B.prototype; }
     for (let k = 0; k < W; k++) { f(r); f(r); f(i); }
-    f(r); g_arm = true;
+    f(r);
+    if (useSecond) { w_arm = true; } else { g_arm = true; }
     const x = f(i);
     if ((typeof x === "object" && x !== null) || typeof x === "function") return x;
   }
@@ -97,7 +105,8 @@ try {
   putPtr(R, "f1", 0x000007BDn);
   putPtr(R, "f2", ((St + 11n) & 0xffffffffn) | 1n);
   putPtr(R, "f3", 0x09n);
-  const G = fakeobj((Rt + 0xcn) | 1n);
+  let G = fakeobj((Rt + 0xcn) | 1n, true);
+  if (!G) G = fakeobj((Rt + 0xcn) | 1n, false);
   if (!G) { log("NOT_REACHED: write view unavailable."); throw 0; }
 
   const val = 0x31B130;                      // Smi encoding 0x636261 -> bytes 61 62 63
