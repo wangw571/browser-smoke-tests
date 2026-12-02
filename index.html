@@ -133,6 +133,26 @@
     <td><code>memory read available</code> 或 <code>no usable memory read</code></td>
   </tr>
   <tr>
+    <td><a href="render-tests/T11-reordered-body.html"><b>T11 — 指令顺序变体</b></a></td>
+    <td>与 T07.2.1 完全相同，只把 getter body 里的两条指令对调：
+        <code>global.get g ; call callback(void)</code> 取代 <code>call callback(void) ; global.get g</code>。
+        用来验证一个假设 —— 车机上物化得到 <code>undefined</code>，可能是因为 deopt 帧状态被 CSE
+        合并到了紧贴在返回值前面的那个 <b>void</b> 调用上。
+        <b>本页在台架上未验证</b>：这一版 9 万次预热跑不完（原版约 15 秒），
+        所以车机结果才是唯一判据。可先用 <code>?w=20000</code> 试水。</td>
+    <td>打出 <code>MEMORY WRITE CONFIRMED</code> → 帧状态顺序是主因；
+        <code>still undefined</code> → 不是主因</td>
+  </tr>
+  <tr>
+    <td><a href="render-tests/T12-callee-body-sweep.html"><b>T12 — 被调函数体扫描</b></a></td>
+    <td><b>Wasm 模块与 T07.2.1 逐字节相同</b>，只改 eval 出来的被调函数体
+        （<code>return o.x</code> / 局部变量 / 逗号运算 / 括号取值 / 经数组 / 经对象 / try / 循环等 11 种）。
+        这条轴 T08 没覆盖，而且完全不触碰模块，所以不会破坏内联 —— 是台架可验证的。
+        台架上 <code>?only=1</code> 已确认可写。支持 <code>?only=N</code> 只跑第 N 个变体、
+        <code>?w=NNNN</code> 调预热次数。</td>
+    <td>任一变体打出 <code>MEMORY WRITE CONFIRMED</code></td>
+  </tr>
+  <tr>
     <td><a href="render-tests/T06-ref-materialise.html">T06 — 引用实例化</a></td>
     <td>写入候选 map 与 elements，尝试实例化合成对象并报告引擎判定。
         台架基准：<code>materialise -&gt; function</code>、<code>element read -&gt; number</code>。</td>
