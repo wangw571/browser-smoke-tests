@@ -83,6 +83,12 @@
     <td><code>ARW_CONFIRMED</code></td>
   </tr>
   <tr>
+    <td><a href="render-tests/T07-memory-write.html"><b>T07 — 内存读写</b></a></td>
+    <td>完整链路：泄漏地址 → 读内存 → 合成对象 → 写入字符串数据 → 用独立副本校验。
+        台架基准：<code>RESULT: MEMORY READ + WRITE CONFIRMED</code>。</td>
+    <td><code>MEMORY READ + WRITE CONFIRMED</code></td>
+  </tr>
+  <tr>
     <td><a href="render-tests/T06-ref-materialise.html">T06 — 引用实例化</a></td>
     <td>写入候选 map 与 elements，尝试实例化合成对象并报告引擎判定。
         台架基准：<code>materialise -&gt; function</code>、<code>element read -&gt; number</code>。</td>
