@@ -19,13 +19,26 @@
 ## 目录
 
 ```
-index.html                    说明页 + 判读表
+index.html                              说明页 + 判读表
 render-tests/
-  T01-engine-probe.html       最轻量：检查状态可达性
-  T02-object-ref.html         对象标识往返检查
-  T03-write-check.html        指定偏移写入检查
-  T04-memory-rw.html          读写视图构造（较不稳定）
+  T01-engine-probe.html                 最轻量：检查状态可达性
+  T02-object-ref.html                   对象标识往返检查
+  T03-write-check.html                  指定偏移写入检查
+  T04-memory-rw.html                    读写视图构造（较不稳定）
+  T05-layout-probe.html                 布局测绘（只读）
+  T06-ref-materialise.html              引用实例化
+  T07-memory-write.html                 完整链路：泄漏→读→合成对象→写→校验
+  T07.1-memory-write-retry.html         同上，每次尝试重建视图并重试
+  T07.2-write-only.html                 去掉读探针，写入视图成为首次 fakeobj
+  T07.2.1-fresh-hand.html               每次尝试全新 wasm 实例 + 全新函数集
+  T07.2.2-fresh-realm.html              每次尝试全新 realm（独立 iframe）
 ```
+
+T07 系列是递进的阶梯：前面的报 `view unavailable` 就改跑下一个，任意一个打出
+`MEMORY WRITE CONFIRMED` 即达成目标。
+
+台架上 `T07.2.1` 出现过「同一 realm 内连续 12 次尝试全部失败、换成新 realm 的
+`T07.2.2` 立刻成功」的情况，因此若 `T07.2.1` 全灭，`T07.2.2` 是最值得跑的那一版。
 
 ## 实现说明
 

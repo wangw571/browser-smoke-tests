@@ -39,6 +39,9 @@
   <li>按 <code>T01 → T04</code> 顺序访问，每个页面等 5–20 秒。</li>
   <li>页面会把结果直接打印在屏幕上（无需开发者工具）。</li>
   <li>拍照或记录屏幕文字，按下表判读。</li>
+  <li><b>T07 系列是一个递进的阶梯</b>：<code>T07</code> → <code>T07.1</code> → <code>T07.2</code>
+      → <code>T07.2.1</code> → <code>T07.2.2</code>。前面的报 <code>view unavailable</code>
+      就改跑下一个，<b>任意一个</b>打出 <code>MEMORY WRITE CONFIRMED</code> 即达成目标，后面不必再跑。</li>
 </ol>
 
 <table>
@@ -98,6 +101,19 @@
     <td><a href="render-tests/T07.2-write-only.html">T07.2 — 仅写入</a></td>
     <td>省略读探针，让写入视图成为页面上第一次 <code>fakeobj</code>。
         车机上 T07/T07.1 报 <code>view unavailable</code> 时请跑这一页。</td>
+    <td><code>MEMORY WRITE CONFIRMED</code></td>
+  </tr>
+  <tr>
+    <td><a href="render-tests/T07.2.1-fresh-hand.html"><b>T07.2.1 — 每次尝试全新实例</b></a></td>
+    <td>同样是仅写入，但每次尝试都用一套全新的 <code>WebAssembly.Instance</code>
+        （独立全局变量、独立回调）＋独立的原型对象与访问器函数，两次尝试之间不共享任何东西。
+        页面会打印 <code>trail</code>（每个字母代表一次尝试的结果）。</td>
+    <td><code>MEMORY WRITE CONFIRMED</code></td>
+  </tr>
+  <tr>
+    <td><a href="render-tests/T07.2.2-fresh-realm.html"><b>T07.2.2 — 每次尝试全新 realm</b></a></td>
+    <td>每次尝试在一个新建的 <code>iframe</code> 里跑完整的链路（地址泄露→合成对象→写入→回读校验），
+        该 realm 只用一次，失败后直接丢弃再建新的。隔离性最强的一版。</td>
     <td><code>MEMORY WRITE CONFIRMED</code></td>
   </tr>
   <tr>
