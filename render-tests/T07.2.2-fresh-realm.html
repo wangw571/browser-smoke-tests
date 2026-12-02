@@ -183,6 +183,33 @@ function attemptInFreshRealm() {
   let trail = "", attempts = 0, confirmed = false;
   let last = "", before = "ABCDEFGH", afterSeen = null, hands = 0, lastAddr = "";
 
+  // Pre-flight: prove we can create and drive a fresh realm at all before
+  // spending a minute of warm-up work. If this says anything but "ok", the
+  // page cannot work here and the rest of the run is meaningless.
+  let realmOk;
+  try {
+    const p = document.createElement("iframe");
+    p.setAttribute("aria-hidden", "true");
+    p.setAttribute("style", "position:absolute;left:-20000px;top:0;width:8px;height:8px;border:0");
+    document.body.appendChild(p);
+    const pw = p.contentWindow;
+    if (!pw || typeof pw.eval !== "function") realmOk = "unavailable (no realm eval)";
+    else {
+      pw.__probe = 0;
+      pw.eval("__probe = 41 + 1;");
+      realmOk = (pw.__probe === 42) ? "ok" : "no answer (__probe=" + pw.__probe + ")";
+    }
+    try { p.parentNode.removeChild(p); } catch (e) {}
+  } catch (e) {
+    realmOk = "failed: " + ((e && e.message) || e);
+  }
+  log("realm probe   : " + realmOk);
+  if (realmOk !== "ok") {
+    log("");
+    log("RESULT: iframe realms unavailable in this browser");
+    return;
+  }
+
   for (let n = 1; n <= MAX_ATTEMPTS && !confirmed; n++) {
     if (Date.now() - started > TIME_BUDGET_MS) { last = "time budget exhausted"; break; }
     attempts = n;
