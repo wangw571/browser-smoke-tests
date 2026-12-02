@@ -1,0 +1,276 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>T08 — Materialise Variant Matrix</title>
+<style>
+ body{margin:0;background:#0b0b0b;color:#0f0;font:14px monospace;padding:12px;white-space:pre-wrap}
+ .prev{color:#8b949e}
+ .bad{color:#ff5555}
+</style>
+<pre id="out">RUNNING</pre>
+<script>
+"use strict";
+// T08 - why does the materialise direction fail on the target?
+//
+// Evidence so far: addrof (arming a call that returns externref) works on the
+// target, materialise (arming a call that returns i64) never does. Ten fresh
+// realms and twelve fresh wasm instances all produced "view unavailable", so
+// the failure is not a poisoned realm and not a used-up instance. The one
+// structural difference between the two directions is WHICH CALL IS ARMED.
+//
+// This page sweeps that: for each variant it builds a fresh hand with a chosen
+// getter assignment, a chosen warm-up order, a chosen pre-arm call and a chosen
+// armed call, then reports what actually came back.
+//
+// Two details that matter:
+//
+//  * classification uses only safe operations first - strict equality against
+//    primitives compares type tags and never dereferences a pointer. Anything
+//    that is none of those could be a corrupted heap pointer, and reading its
+//    map (which `typeof` does) is exactly what trips a fatal CHECK, so `typeof`
+//    runs last and progress is checkpointed to localStorage beforehand. If the
+//    page dies you reload it and read which variant killed it.
+//  * if a variant does produce an object, the page immediately tries the real
+//    store into a string it created, so a working variant is proven, not
+//    assumed.
+
+const out = document.getElementById("out");
+const log = (s, cls) => {
+  const el = document.createElement("span");
+  if (cls) el.className = cls;
+  el.textContent = "\n" + s;
+  out.appendChild(el);
+};
+
+const LS_KEY = "t08-materialise-matrix";
+const W = 90000;
+const KEEP = [];
+let salt = 0;
+
+// ---- crash-resilient progress --------------------------------------------
+let cur = null;
+function beginRecord() {
+  let prev = null;
+  try { prev = JSON.parse(localStorage.getItem(LS_KEY) || "null"); } catch (e) { prev = null; }
+  if (prev && prev.lines && prev.lines.length) {
+    log("PREVIOUS RUN (" + (prev.stamp || "?") + ") -------------------------", "prev");
+    for (const l of prev.lines) log("  " + l, "prev");
+    log("");
+  }
+  cur = { stamp: new Date().toISOString().replace("T", " ").slice(0, 19), lines: [] };
+  checkpoint();
+}
+function checkpoint() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(cur)); } catch (e) {}
+}
+function record(line) {
+  cur.lines.push(line);
+  checkpoint();
+  log("  " + line);
+}
+
+// ---- wasm module ---------------------------------------------------------
+const wb = new Uint8Array([0,97,115,109,1,0,0,0,1,12,3,96,0,0,96,0,1,111,96,0,1,126,2,16,1,3,101,110,118,8,99,97,108,108,98,97,99,107,0,0,3,3,2,1,2,6,11,2,111,1,208,111,11,126,1,66,0,11,7,27,4,5,103,95,114,101,102,3,0,5,103,95,105,54,52,3,1,2,114,114,0,1,2,114,108,0,2,10,15,2,6,0,16,0,35,0,11,6,0,16,0,35,1,11]);
+const wm = new WebAssembly.Module(wb);
+
+function newHand() {
+  const h = { armed: false, ap: null, ex: null };
+  const inst = new WebAssembly.Instance(wm, {
+    env: { callback: () => { if (h.armed) h.ap.deopt = 1; } }
+  });
+  h.ex = inst.exports;
+  KEEP.push(inst);
+  return h;
+}
+
+// ---- one hand, fully described ------------------------------------------
+//   spec.aGet / spec.bGet : which getter each prototype carries
+//                           "rl" returns i64, "rr" returns externref
+//   spec.warm / spec.pre  : sequences of receivers ("a"/"b") to call
+//   spec.armed            : the receiver of the armed call
+//   spec.armProto         : whose prototype gets the `.deopt` map transition
+function runHand(spec, gRef, gI64) {
+  const h = newHand();
+  const ex = h.ex;
+  function A() {} function B() {}
+  Object.defineProperty(A.prototype, "x", { get: ex[spec.aGet], configurable: true });
+  Object.defineProperty(B.prototype, "x", { get: ex[spec.bGet], configurable: true });
+  const f = eval("(function vf_" + (salt++) + "(o){return o.x;})");
+  const a = new A(), b = new B();
+  KEEP.push(A, B, f, a, b);
+
+  ex.g_ref.value = gRef;
+  ex.g_i64.value = gI64;
+
+  const recv = { a: a, b: b };
+  const warm = spec.warm.map((c) => recv[c]);
+  const pre = spec.pre.map((c) => recv[c]);
+
+  h.armed = false;
+  h.ap = recv[spec.armProto].__proto__;
+  for (let k = 0; k < W; k++) {
+    for (let j = 0; j < warm.length; j++) f(warm[j]);
+  }
+  for (let j = 0; j < pre.length; j++) f(pre[j]);
+
+  h.armed = true;
+  return f(recv[spec.armed]);
+}
+
+// ---- safe classification -------------------------------------------------
+// Strict equality against a primitive compares type tags and never touches a
+// map, so all of this is safe even for a corrupted heap pointer.
+function safeProbe(x) {
+  const hit = [];
+  if (x === undefined) hit.push("undefined");
+  else if (x === null) hit.push("null");
+  else if (x === true) hit.push("true");
+  else if (x === false) hit.push("false");
+  else if (x === 0) hit.push("number 0");
+  else if (x === 0n) hit.push("bigint 0");
+  return hit.length ? hit.join("/") : "not a primitive we test for";
+}
+
+function putPtr(holder, field, P) { holder[field] = Number((P - 1n) >> 1n); }
+
+const VAL = 0x31B130;   // Smi encoding 0x636261 -> bytes 61 62 63 at the target
+
+function textOf(s) {
+  const a = [];
+  for (let i = 0; i < s.length; i++) a.push(s.charCodeAt(i));
+  return String.fromCharCode.apply(null, a);
+}
+
+// ---- variants ------------------------------------------------------------
+// Reference shapes, verbatim from the working pages:
+//
+//   addrof  : A carries rl (i64), B carries rr (externref)
+//   fakeobj : A carries rr (externref), B carries rl (i64)
+//
+// Both call f(a);f(a);f(b) repeatedly, then one f(a), then arm, then f(b).
+// So the call sequence is IDENTICAL and the only difference is which getter the
+// armed receiver carries. That is the single variable this matrix isolates.
+//
+//   aGet / bGet : "rl" -> i64, "rr" -> externref, carried by A / B
+//   warm / pre  : sequences of receivers to call
+//   armed       : receiver of the armed call        (b in both reference shapes)
+//   armProto    : whose prototype gets the `.deopt` map transition  (the armed
+//                 receiver's own prototype in both reference shapes)
+const VARIANTS = [
+  { name: "control  armed recv carries externref", aGet:"rl", bGet:"rr", warm:["a","a","b"], pre:["a"],    armed:"b", armProto:"b", refShared:true },
+  { name: "baseline armed recv carries i64",       aGet:"rr", bGet:"rl", warm:["a","a","b"], pre:["a"],    armed:"b", armProto:"b" },
+  { name: "arm written to the other prototype",    aGet:"rr", bGet:"rl", warm:["a","a","b"], pre:["a"],    armed:"b", armProto:"a" },
+  { name: "no pre-arm call",                       aGet:"rr", bGet:"rl", warm:["a","a","b"], pre:[],       armed:"b", armProto:"b" },
+  { name: "pre-arm call on the armed receiver",    aGet:"rr", bGet:"rl", warm:["a","a","b"], pre:["b"],    armed:"b", armProto:"b" },
+  { name: "warm-up only on the armed receiver",    aGet:"rr", bGet:"rl", warm:["b","b","b"], pre:["a"],    armed:"b", armProto:"b" },
+  { name: "alternating warm-up",                   aGet:"rr", bGet:"rl", warm:["a","b","a"], pre:["a"],    armed:"b", armProto:"b" },
+  { name: "shorter warm-up",                       aGet:"rr", bGet:"rl", warm:["a","a"],    pre:["a"],    armed:"b", armProto:"b" },
+  { name: "two pre-arm calls",                     aGet:"rr", bGet:"rl", warm:["a","a","b"], pre:["a","a"], armed:"b", armProto:"b" },
+  { name: "long-lived g_ref instead of a fresh one", aGet:"rr", bGet:"rl", warm:["a","a","b"], pre:["a"],  armed:"b", armProto:"b", refShared:true },
+  { name: "mirror: armed receiver is A",           aGet:"rl", bGet:"rr", warm:["b","b","a"], pre:["b"],    armed:"a", armProto:"a" }
+];
+
+try {
+  beginRecord();
+  log("T08 - materialise variant matrix");
+  log("");
+
+  const o = {};
+  const R = { f0: o, f1: o, f2: o, f3: o, f4: o, f5: o, f6: o, f7: o };
+  const STR = "ABCDEFGH";
+  const EXPECT = String.fromCharCode(65,66,67,68,69,70,71,72);
+  KEEP.push(o, R, STR, EXPECT);
+  const beforeText = textOf(STR);
+  log("string before : \"" + beforeText + "\"");
+
+  // ---- addresses, using the direction that is known to work --------------
+  const ADDR_SPEC = { aGet: "rl", bGet: "rr", warm: ["a","a","b"], pre: ["a"], armed: "b", armProto: "b" };
+  function addrOf(t) {
+    for (let n = 0; n < 4; n++) {
+      let x;
+      try { x = runHand(ADDR_SPEC, t, 43n); } catch (e) { x = null; }
+      if (typeof x === "bigint") return x;
+    }
+    return null;
+  }
+  const Ra = addrOf(R), Sa = addrOf(STR);
+  if (!Ra || !Sa) {
+    log("NOT_REACHED: address disclosure unavailable, cannot build a header.");
+    throw 0;
+  }
+  const Rt = Ra & ~1n, St = Sa & ~1n;
+  log("addresses     : R=0x" + Rt.toString(16) + " string=0x" + St.toString(16));
+  log("fake address  : 0x" + (((Rt + 0xcn) | 1n)).toString(16));
+  log("");
+
+  const fakeAddr = (Rt + 0xcn) | 1n;
+  const SHARED = { ph: 0 };   // long-lived placeholder, for the g_ref variants
+
+  for (let vi = 0; vi < VARIANTS.length; vi++) {
+    const v = VARIANTS[vi];
+    // the synthetic JSArray header lives in R's in-object fields, at R+0xC
+    putPtr(R, "f0", 0x0007185Dn);                     // map     : SMI array
+    putPtr(R, "f1", 0x000007BDn);                     // props   : empty FixedArray
+    putPtr(R, "f2", ((St + 11n) & 0xffffffffn) | 1n); // elements: inside the string
+    putPtr(R, "f3", 0x09n);                           // length  : Smi 4
+
+    log("variant " + (vi + 1) + ": " + v.name);
+    let x, note = "";
+    const gRef = v.refShared ? SHARED : { ph: vi };
+    try { x = runHand(v, gRef, fakeAddr); }
+    catch (e) { x = undefined; note = " | threw: " + ((e && e.message) || e); }
+
+    record("v" + (vi + 1) + " " + v.name + " | safe probe: " + safeProbe(x) + note);
+
+    // from here on the value may be a corrupted heap pointer
+    checkpoint();
+    let t;
+    try { t = typeof x; } catch (e) { t = "typeof threw"; }
+
+    // A bigint equal to the fake address is the interesting failure mode: it
+    // means the i64 survived the conversion untouched and was never boxed into
+    // an object, i.e. the deopt kept the wasm representation.
+    let extra = "";
+    if (t === "bigint") {
+      try {
+        extra = "  value=0x" + x.toString(16);
+        if (x === fakeAddr) extra += "  <== this IS the fake address";
+      } catch (e) {}
+    } else if (t === "number") {
+      try { extra = "  value=" + x; } catch (e) {}
+    }
+
+    if (t !== "object" && t !== "function") {
+      record("v" + (vi + 1) + " typeof -> " + t + extra + "  (no materialise)");
+      continue;
+    }
+
+    // something object-shaped came back: prove or disprove it immediately
+    let stored = false, after = null;
+    try { x[0] = VAL; stored = true; } catch (e) { stored = false; }
+    try { after = String(STR); } catch (e) { after = null; }
+    const changed = (after !== null) && (after.length !== EXPECT.length ||
+      (function () { for (let i = 0; i < EXPECT.length; i++) if (after.charCodeAt(i) !== EXPECT.charCodeAt(i)) return true; return false; })());
+
+    if (changed) {
+      record("v" + (vi + 1) + " MATERIALISE + WRITE CONFIRMED  \"" + textOf(after) + "\"");
+      log("");
+      log("RESULT: MEMORY WRITE CONFIRMED");
+      log("  variant " + (vi + 1) + " (" + v.name + ")");
+      log("  the string was modified through synthetic-object memory access");
+      throw 0;
+    }
+    record("v" + (vi + 1) + " typeof -> " + t + "  stored=" + stored +
+           "  no effect" + (after === null ? " (read-back threw)" : ""));
+  }
+
+  log("");
+  log("RESULT: no variant produced a usable write");
+  log("  every variant is listed above with what it actually returned");
+} catch (e) {
+  if (e !== 0) {
+    log("");
+    log("EXC: " + ((e && e.message) || e));
+    try { record("exception: " + ((e && e.message) || e) ); } catch (e2) {}
+  }
+}
+</script>

@@ -117,6 +117,14 @@
     <td><code>MEMORY WRITE CONFIRMED</code></td>
   </tr>
   <tr>
+    <td><a href="render-tests/T08-materialise-matrix.html"><b>T08 — 物化变体矩阵</b></a></td>
+    <td>T07.x 全部止步于 <code>view unavailable</code> 后的诊断页：车机上取地址可用、
+        物化（i64 → 对象）从不成功，本页系统扫一遍「被 arm 的调用类型 / 预热顺序 / arm 写点」的组合，
+        并逐条打印每次调用<b>实际返回了什么</b>。进度写入 localStorage，
+        页面若崩溃，<b>重新加载即可看到上一次死在第几个变体</b>。</td>
+    <td>任一变体打出 <code>MEMORY WRITE CONFIRMED</code>，或逐条读完诊断</td>
+  </tr>
+  <tr>
     <td><a href="render-tests/T06-ref-materialise.html">T06 — 引用实例化</a></td>
     <td>写入候选 map 与 elements，尝试实例化合成对象并报告引擎判定。
         台架基准：<code>materialise -&gt; function</code>、<code>element read -&gt; number</code>。</td>
