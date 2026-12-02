@@ -95,6 +95,12 @@
     <td><code>MEMORY READ + WRITE CONFIRMED</code></td>
   </tr>
   <tr>
+    <td><a href="render-tests/T07.2-write-only.html">T07.2 — 仅写入</a></td>
+    <td>省略读探针，让写入视图成为页面上第一次 <code>fakeobj</code>。
+        车机上 T07/T07.1 报 <code>view unavailable</code> 时请跑这一页。</td>
+    <td><code>MEMORY WRITE CONFIRMED</code></td>
+  </tr>
+  <tr>
     <td><a href="render-tests/T06-ref-materialise.html">T06 — 引用实例化</a></td>
     <td>写入候选 map 与 elements，尝试实例化合成对象并报告引擎判定。
         台架基准：<code>materialise -&gt; function</code>、<code>element read -&gt; number</code>。</td>
