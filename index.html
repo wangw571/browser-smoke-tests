@@ -125,6 +125,14 @@
     <td>任一变体打出 <code>MEMORY WRITE CONFIRMED</code>，或逐条读完诊断</td>
   </tr>
   <tr>
+    <td><a href="render-tests/T09-reach-probe.html"><b>T09 — 可达范围探针</b></a></td>
+    <td><b>只读</b>。先确认是否存在可用的读原语（用我们自己写的字符串做校准），
+        再决定要不要 dump 一个 <code>ArrayBuffer</code> 的内部字段，判断它的数据指针是
+        “完整 64 位地址”还是“表句柄”——即 V8 沙箱是否开启。批量 dump 很慢，
+        需要在网址后面加 <code>?deep</code> 才会执行。</td>
+    <td><code>memory read available</code> 或 <code>no usable memory read</code></td>
+  </tr>
+  <tr>
     <td><a href="render-tests/T06-ref-materialise.html">T06 — 引用实例化</a></td>
     <td>写入候选 map 与 elements，尝试实例化合成对象并报告引擎判定。
         台架基准：<code>materialise -&gt; function</code>、<code>element read -&gt; number</code>。</td>
