@@ -182,6 +182,18 @@
         或告警行 <code>the hole check was ELIDED</code></td>
   </tr>
   <tr>
+    <td><a href="render-tests/T15-armed-machinetype.html"><b>T15 — 被 arm 调用的机器类型扫描</b></a></td>
+    <td>补上最后一个没扫过的维度：<b>被 arm 调用的机器类型</b>。此前 T08/T11/T12 只变 JS 侧形状，
+        签名始终是 <code>i64</code> vs <code>externref</code>。本页加上
+        <code>()-&gt;f64</code> 和 <code>()-&gt;i32</code> 两种 getter。
+        动机：指针压缩构建下 tagged 堆指针本身就是 32 位压缩值，
+        所以 <code>i32</code> 被当 externref 材料化，理论上正是我们缺的 fakeobj。<br>
+        台架结果：<code>i64</code> → undefined；<b><code>f64</code> → number</b>
+        （double 原样传出，无混淆）；<b><code>i32</code> → 预热路径爆炸（280 秒跑不完）</b>。
+        参数：<code>?w=</code> 预热次数、<code>?a=</code> 尝试次数、<code>?only=N</code> 单个变体。</td>
+    <td>任一变体打出 <code>MEMORY WRITE CONFIRMED</code></td>
+  </tr>
+  <tr>
     <td><a href="render-tests/T06-ref-materialise.html">T06 — 引用实例化</a></td>
     <td>写入候选 map 与 elements，尝试实例化合成对象并报告引擎判定。
         台架基准：<code>materialise -&gt; function</code>、<code>element read -&gt; number</code>。</td>

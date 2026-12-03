@@ -1,0 +1,262 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>T15 — armed call machine type sweep (i64 / i32 / f64 / f32)</title>
+<style>
+ body{margin:0;background:#0b0b0b;color:#0f0;font:15px monospace;padding:12px;white-space:pre-wrap}
+ .bad{color:#ff5555} .hi{color:#ffd54f} .dim{color:#8b949e} .ok{color:#81c784}
+</style>
+<pre id="out">RUNNING</pre>
+<script>
+"use strict";
+// T15 - the axis nobody has swept yet: the MACHINE TYPE of the armed call.
+//
+// History: T08 swept armed-getter/warm-up/pre-arm, T11 swept the getter body
+// instruction order, T12 swept the callee body shape over 11 variants. All of
+// those left the armed call's signature at i64-vs-externref. The missing
+// primitive is "materialise a number as a tagged pointer", i64 gives `undefined`
+// on this vehicle, and nothing has tried i32, f64 or f32.
+//
+// The i32 case is the interesting one. On a pointer-compressed V8 build a tagged
+// heap pointer IS a 32-bit compressed value, so an i32 that gets materialised as
+// an externref is precisely "treat these 32 bits as a tagged pointer" - which is
+// the fakeobj primitive we are missing. f64 is the second candidate: its raw
+// IEEE-754 bits reinterpreted as a tagged value would give us 64 fully
+// controllable bits.
+//
+// Module: identical shape to T07.2.1 (the void `call ; global.get` body that V8
+// will inline - T10/T11 proved that shape is load-bearing), extended with
+// `() -> f64` and `() -> i32` getters and globals.
+//
+// Every variant gets fresh hands and retries, because `typeof` on a value that
+// holds a corrupted pointer is not trustworthy (T12 lesson).
+
+const out = document.getElementById("out");
+const log = (s, cls) => {
+  const el = document.createElement("span");
+  if (cls) el.className = cls;
+  el.textContent = "\n" + s;
+  out.appendChild(el);
+};
+
+const KEEP = [];
+const W = (() => { const m = /[?&]w=(\d+)/.exec(location.search);
+  const v = m ? parseInt(m[1], 10) : 90000; return (v > 0 && v <= 400000) ? v : 90000; })();
+const ONLY = (() => { const m = /[?&]only=(\d+)/.exec(location.search); return m ? parseInt(m[1], 10) : 0; })();
+const ATTEMPTS = (() => { const m = /[?&]a=(\d+)/.exec(location.search);
+  const v = m ? parseInt(m[1], 10) : 10; return (v > 0 && v <= 40) ? v : 10; })();
+
+// type0 ()->()   type1 ()->externref   type2 ()->i64   type3 ()->f64   type4 ()->i32
+// imports: env.callback : type0
+// funcs  : rr=t1, rl=t2, rf=t3, ri=t4      bodies: call 0 ; global.get g_x
+// globals: g_ref(t1) g_i64(t2) g_f64(t3) g_i32(t4)
+const wb = new Uint8Array([
+  0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
+  0x01,0x14,0x05,
+    0x60,0x00,0x00,
+    0x60,0x00,0x01,0x6f,
+    0x60,0x00,0x01,0x7e,
+    0x60,0x00,0x01,0x7c,
+    0x60,0x00,0x01,0x7f,
+  0x02,0x10,0x01, 0x03,0x65,0x6e,0x76, 0x08,0x63,0x61,0x6c,0x6c,0x62,0x61,0x63,0x6b, 0x00,0x00,
+  0x03,0x05,0x04,0x01,0x02,0x03,0x04,
+  0x06,0x1c,0x04,
+    0x6f,0x01,0xd0,0x6f,0x0b,
+    0x7e,0x01,0x42,0x00,0x0b,
+    0x7c,0x01,0x44,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x0b,
+    0x7f,0x01,0x41,0x00,0x0b,
+  0x07,0x35,0x08,
+    0x05,0x67,0x5f,0x72,0x65,0x66,0x03,0x00,
+    0x05,0x67,0x5f,0x69,0x36,0x34,0x03,0x01,
+    0x05,0x67,0x5f,0x66,0x36,0x34,0x03,0x02,
+    0x05,0x67,0x5f,0x69,0x33,0x32,0x03,0x03,
+    0x02,0x72,0x72,0x00,0x01,
+    0x02,0x72,0x6c,0x00,0x02,
+    0x02,0x72,0x66,0x00,0x03,
+    0x02,0x72,0x69,0x00,0x04,
+  0x0a,0x1d,0x04,
+    0x06,0x00,0x10,0x00,0x23,0x00,0x0b,
+    0x06,0x00,0x10,0x00,0x23,0x01,0x0b,
+    0x06,0x00,0x10,0x00,0x23,0x02,0x0b,
+    0x06,0x00,0x10,0x00,0x23,0x03,0x0b
+]);
+const wm = new WebAssembly.Module(wb);
+
+// ---- BigInt <-> double helpers -------------------------------------------
+const _buf = new ArrayBuffer(8);
+const _f64 = new Float64Array(_buf);
+const _u64 = new BigUint64Array(_buf);
+function itof(x) { _u64[0] = BigInt.asUintN(64, x); return _f64[0]; }
+function ftoi(x) { _f64[0] = x; return _u64[0]; }
+
+let salt = 0, hands = 0;
+function newHand() {
+  hands++;
+  const h = { armed: false, ap: null, ex: null };
+  const inst = new WebAssembly.Instance(wm, {
+    env: { callback: () => { if (h.armed) h.ap.deopt = 1; } }
+  });
+  h.ex = inst.exports;
+  KEEP.push(inst);
+  return h;
+}
+
+// addrof: armed receiver carries the externref getter (known to work)
+function addrHand(t) {
+  const h = newHand(), ex = h.ex;
+  function A() {} function B() {}
+  Object.defineProperty(A.prototype, "x", { get: ex.rl, configurable: true });
+  Object.defineProperty(B.prototype, "x", { get: ex.rr, configurable: true });
+  const f = eval("(function af_" + (salt++) + "(o){return o.x;})");
+  const i = new A(), r = new B();
+  KEEP.push(A, B, f, i, r);
+  ex.g_ref.value = t;
+  ex.g_i64.value = 43n;
+  h.armed = false; h.ap = B.prototype;
+  for (let k = 0; k < W; k++) { f(i); f(i); f(r); }
+  f(i);
+  h.armed = true;
+  const x = f(r);
+  return typeof x === "bigint" ? x : null;
+}
+function addrOf(t) {
+  for (let n = 0; n < 4; n++) {
+    let a = null;
+    try { a = addrHand(t); } catch (e) { a = null; }
+    if (a) return a;
+  }
+  return null;
+}
+
+// view: the armed receiver carries the getter of the chosen machine type
+function viewHand(setValue, armedGetterName) {
+  const h = newHand(), ex = h.ex;
+  function A() {} function B() {}
+  Object.defineProperty(A.prototype, "x", { get: ex.rr, configurable: true });
+  // armedGetterName is the EXPORT NAME; it must be resolved against this hand's
+  // own exports, because every hand is a fresh WebAssembly.Instance.
+  Object.defineProperty(B.prototype, "x", { get: ex[armedGetterName], configurable: true });
+  const f = eval("(function vf_" + (salt++) + "(o){return o.x;})");
+  const r = new A(), i = new B();
+  KEEP.push(A, B, f, r, i);
+  ex.g_ref.value = { ph: 1 };
+  setValue(ex);
+  h.armed = false; h.ap = B.prototype;
+  for (let k = 0; k < W; k++) { f(r); f(r); f(i); }
+  f(r);
+  h.armed = true;
+  return f(i);
+}
+
+function putPtr(holder, field, P) { holder[field] = Number((P - 1n) >> 1n); }
+
+try {
+  const o = {};
+  const R = { f0: o, f1: o, f2: o, f3: o, f4: o, f5: o, f6: o, f7: o, f8: o, f9: o };
+  const STR = "ABCDEFGH";
+  KEEP.push(o, R, STR);
+  const EXPECT = String.fromCharCode(65,66,67,68,69,70,71,72);
+  const codesNow = () => { const a = []; for (let i = 0; i < STR.length; i++) a.push(STR.charCodeAt(i)); return a; };
+  const textOf = (a) => String.fromCharCode.apply(null, a);
+
+  log("T15 - armed call MACHINE TYPE sweep");
+  log("warm-up per hand : " + W + "   attempts per variant: " + ATTEMPTS);
+  log("string before : \"" + textOf(codesNow()) + "\"");
+
+  const Ra = addrOf(R), Sa = addrOf(STR);
+  if (!Ra || !Sa) { log("NOT_REACHED: addrof unavailable (" + hands + " hands)", "bad"); throw 0; }
+  const Rt = Ra & ~1n, St = Sa & ~1n;
+  const fake = (Rt + 0xcn) | 1n;
+  log("addresses     : R=0x" + Rt.toString(16) + " string=0x" + St.toString(16));
+  log("fake address  : 0x" + fake.toString(16));
+
+  // What the armed call must hand back, per machine type. fakeobj needs the value
+  // materialised as an externref, so the getter that ARMS the call is the typed
+  // one and the other prototype carries the externref getter.
+  const fakeLo32 = Number(fake & 0xffffffffn) | 0;   // i32 view of the compressed pointer
+  const VARIANTS = [
+    { name: "externref (control / addrof)", getter: "rr", set: (ex) => { ex.g_i64.value = 0n; }, expect: "bigint" },
+    { name: "i64  (known: undefined on this vehicle)", getter: "rl", set: (ex) => { ex.g_i64.value = fake; }, expect: "-" },
+    { name: "i32  (NEW: 32-bit compressed pointer)", getter: "ri", set: (ex) => { ex.g_i32.value = fakeLo32; }, expect: "-" },
+    { name: "f64  (NEW: raw double bits)", getter: "rf", set: (ex) => { ex.g_f64.value = itof(fake); }, expect: "-" }
+  ];
+
+  function differsFromCopy(after) {
+    if (typeof after !== "string") return false;
+    if (after.length !== EXPECT.length) return true;
+    for (let i = 0; i < EXPECT.length; i++) if (after.charCodeAt(i) !== EXPECT.charCodeAt(i)) return true;
+    return false;
+  }
+
+  log("");
+  log("each variant: fresh hand per attempt; an object that writes into the string proves it");
+  let anyConfirmed = "";
+
+  for (let vi = 0; vi < VARIANTS.length && !anyConfirmed; vi++) {
+    if (ONLY && (vi + 1) !== ONLY) continue;
+    const V = VARIANTS[vi];
+    log("");
+    log("variant " + (vi + 1) + ": armed call -> " + V.name);
+
+    let trail = "", lastKind = "", sawObject = false, firstErr = null;
+
+    for (let attempt = 1; attempt <= ATTEMPTS && !anyConfirmed; attempt++) {
+      putPtr(R, "f0", 0x0007185Dn);
+      putPtr(R, "f1", 0x000007BDn);
+      putPtr(R, "f2", ((St + 11n) & 0xffffffffn) | 1n);
+      putPtr(R, "f3", 0x09n);
+
+      let G = null, kind = "";
+      try {
+        G = viewHand(V.set, V.getter);
+        if (G === null) kind = "null";
+        else if (typeof G === "object") kind = "object";
+        else kind = typeof G;
+      } catch (e) {
+        G = null; kind = "threw";
+        if (!firstErr) {
+          firstErr = String((e && e.name) || "") + ": " + String((e && e.message) || e).slice(0, 100);
+        }
+      }
+
+      lastKind = kind;
+      if (kind === "object") {
+        sawObject = true;
+        let after = null;
+        try { G[0] = 0x31B130; } catch (e) {}
+        try { after = String(STR); } catch (e) {}
+        if (after !== null && differsFromCopy(after)) {
+          trail += "*";
+          log("  attempt " + attempt + ": MATERIALISE + WRITE CONFIRMED  \"" + after + "\"", "hi");
+          anyConfirmed = V.name;
+          break;
+        }
+        trail += "o";
+        log("  attempt " + attempt + ": object, no effect on the string", "bad");
+        continue;
+      }
+      trail += (kind === "undefined") ? "." : (kind === "bigint" ? "b" : (kind === "number") ? "n" : "?");
+    }
+
+    if (!anyConfirmed) {
+      log("  -> " + lastKind + "   trail: " + trail,
+          (lastKind === "object") ? "bad" : (lastKind === "undefined" ? "dim" : "bad"));
+      if (lastKind === "bigint") log("     (bigint = deopt did not fire, same as T08 v6/v8)", "dim");
+      if (firstErr) log("     first exception: " + firstErr, "dim");
+    }
+  }
+
+  log("");
+  if (anyConfirmed) {
+    log("RESULT: MEMORY WRITE CONFIRMED", "hi");
+    log("  variant: " + anyConfirmed, "hi");
+    log("  => THIS armed machine type materialises a number as a tagged pointer.", "hi");
+    log("  => that is the fakeobj primitive the whole chain has been missing.", "hi");
+  } else {
+    log("RESULT: no machine type produced a materialise");
+    log("  i64 / i32 / f64 all failed to hand back a usable object. Together with", "dim");
+    log("  T08, T11 and T12 this closes the materialise direction for this build.", "dim");
+  }
+} catch (e) {
+  if (e !== 0) log("EXC: " + ((e && e.message) || e), "bad");
+}
+</script>
