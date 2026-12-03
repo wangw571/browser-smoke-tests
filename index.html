@@ -167,6 +167,21 @@
         全 <code>0x40000000</code> → 该 bug 在本车不存在</td>
   </tr>
   <tr>
+    <td><a href="render-tests/T14-maglev-context-constant.html"><b>T14 — Maglev 上下文常量陈旧</b></a></td>
+    <td><b>CVE-2026-113193</b>（修复于 156.0.8078.47，CVE 描述为"沙箱内任意代码执行"），
+        根因是 Maglev 把标为 <code>kNotAssigned</code> 的上下文槽当常数缓存：类绑定在 TDZ 期间
+        被读成 <code>the_hole</code> 并缓存进 <code>loaded_context_constants_</code>，
+        副作用失效会清 <code>loaded_context_slots_</code> 却<b>故意保留</b>它。
+        <b>⚠ 这一页是按 issue 描述重建的</b>——issue 559932543 受限，拿不到复现器，
+        所以<b>失败不能证明什么</b>。<br>
+        关键判据是 TDZ 窗口里的加载：抛 <code>ReferenceError</code> 说明洞检查还在；
+        静默返回值就说明检查被省略了。<br>
+        台架结果：6 个变体、TDZ 内最多 20 万次加载，<b>全部抛 ReferenceError</b>，未见省略。
+        参数：<code>?w=NNNN</code> 预热次数、<code>?only=N</code> 单个变体。</td>
+    <td>任一变体打出 <code>STALE CONTEXT CONSTANT OBSERVED</code>，
+        或告警行 <code>the hole check was ELIDED</code></td>
+  </tr>
+  <tr>
     <td><a href="render-tests/T06-ref-materialise.html">T06 — 引用实例化</a></td>
     <td>写入候选 map 与 elements，尝试实例化合成对象并报告引擎判定。
         台架基准：<code>materialise -&gt; function</code>、<code>element read -&gt; number</code>。</td>
