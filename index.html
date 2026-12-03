@@ -153,6 +153,20 @@
     <td>任一变体打出 <code>MEMORY WRITE CONFIRMED</code></td>
   </tr>
   <tr>
+    <td><a href="render-tests/T13-buildchecksmi.html"><b>T13 — BuildCheckSmi 省略检查</b></a></td>
+    <td>换一个完全不同的 bug 类别：<b>CVE-2026-5865</b>（Maglev 的
+        <code>BuildCheckSmi</code> 拿到了 <code>elidable</code> 参数却从不读取，
+        导致调用方明确要求发出的 Smi 运行时检查被省掉），修复于 147.0.7727.55，
+        报告影响 <b>130–146</b>，所以本车 140 在窗口内。
+        <b>不走 JS↔Wasm deopt 物化</b>——那条路在车机上已确认结构性失效。
+        触发不需要 <code>--allow-natives-syntax</code>，纯 JS 预热即可。
+        台架上 4 组配置（预热最多 10 万次、强制 Maglev、禁用 Turbofan）均<b>未触发</b>，
+        但车机的 V8 行为与台架 build 不同（见 T11），所以车机结果才有决定性。
+        支持 <code>?w=NNNN</code>（预热次数）和 <code>?r=N</code>（触发轮数）。</td>
+    <td><code>CONFUSION OBSERVED</code> → 车机上这个混淆成立，可以接着做 addrof/fakeobj；
+        全 <code>0x40000000</code> → 该 bug 在本车不存在</td>
+  </tr>
+  <tr>
     <td><a href="render-tests/T06-ref-materialise.html">T06 — 引用实例化</a></td>
     <td>写入候选 map 与 elements，尝试实例化合成对象并报告引擎判定。
         台架基准：<code>materialise -&gt; function</code>、<code>element read -&gt; number</code>。</td>
